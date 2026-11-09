@@ -283,6 +283,8 @@ pub struct ServerCard {
     pub failure: PollFailure,
     pub subtitle: Option<String>,
     pub route: Option<String>,
+    /// Kept from the last reading, so a dropped server still says what it was running.
+    pub version: Option<String>,
     pub problem: Option<String>,
     pub has_data: bool,
     pub data_opacity: f32,
@@ -327,6 +329,7 @@ impl ServerCard {
             failure: PollFailure::None,
             subtitle: None,
             route: None,
+            version: None,
             problem: None,
             has_data: false,
             data_opacity: 1.0,
@@ -451,6 +454,7 @@ impl ServerCard {
         let kv = snapshot.kv_cache.as_deref().map(|kv| format!("kv {kv}"));
         let parts: Vec<&str> = [snapshot.model.as_deref(), context.as_deref(), kv.as_deref()].into_iter().flatten().collect();
         self.subtitle = Some(parts.join(" · "));
+        self.version = snapshot.strata_version.as_deref().map(|version| format!("Strata {version}"));
         self.route = Some(match snapshot.uptime_seconds {
             Some(uptime) => format!("via {address} · up {}", format::duration(uptime)),
             None => format!("via {address}"),

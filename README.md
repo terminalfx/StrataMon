@@ -118,8 +118,9 @@ alerts, so brief spikes don't. Two things never alert, because they're normal fo
 which it fills on purpose, and an unloaded model, since it can unload when idle.
 
 Everything that fires, plus recoveries, lands in the **Events** feed along the bottom of the window,
-newest first. Scroll inside it to see older rows, and drag its top edge to make it taller or shorter.
-It keeps the last 50 events since StrataMon started.
+newest at the bottom, each row starting with its time. Scroll up inside it to see older rows, and drag
+its top edge to make it taller or shorter. It keeps the last 50 events since StrataMon started, and
+**Clear events** empties it. Alerts still active stay active, and are logged again when they end.
 
 ## Updates and privacy
 

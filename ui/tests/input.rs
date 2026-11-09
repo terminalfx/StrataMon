@@ -322,12 +322,35 @@ fn the_feed_scrolls_its_rows_with_the_wheel() {
     ui.handle(Input::MouseMove { x, y });
     assert_eq!(ui.cursor(), Cursor::Normal);
     for _ in 0..10 {
-        ui.handle(Input::Wheel { lines: -1.0 });
+        ui.handle(Input::Wheel { lines: 1.0 });
     }
 
     let after = frame(&mut ui, 1130, 960);
     shot(&after, "feed-scrolled-dark");
     assert!(after.data() != before.data(), "scrolling the feed should change the rows it shows");
+}
+
+#[test]
+fn the_feed_starts_at_the_newest_rows_at_the_bottom() {
+    let (mut ui, before) = over_a_full_feed();
+
+    // Already showing the newest, so there's nothing further down to scroll to.
+    ui.handle(Input::Wheel { lines: -1.0 });
+    assert!(frame(&mut ui, 1130, 960).data() == before.data(), "the feed scrolled past its newest row");
+}
+
+#[test]
+fn the_clear_button_empties_the_feed() {
+    let mut ui = filled_ui(true);
+    fill_the_feed(&mut ui, 12);
+    assert!(!ui.dashboard.recent_alerts.is_empty());
+
+    click(&mut ui, "ClearEvents");
+    frame(&mut ui, 1130, 960);
+
+    assert!(ui.dashboard.recent_alerts.is_empty());
+    assert!(ui.locate("ClearEvents").is_none(), "an empty feed has nothing to clear");
+    assert!(ui.locate("Feed").is_some());
 }
 
 #[test]
@@ -633,11 +656,11 @@ fn small_wheel_movements_add_up_to_rows_in_the_feed() {
     let (mut ui, before) = over_a_full_feed();
 
     for _ in 0..3 {
-        ui.handle(Input::Wheel { lines: -0.25 });
+        ui.handle(Input::Wheel { lines: 0.25 });
     }
     assert!(frame(&mut ui, 1130, 960).data() == before.data(), "three quarters of a row moved the feed");
 
-    ui.handle(Input::Wheel { lines: -0.25 });
+    ui.handle(Input::Wheel { lines: 0.25 });
     assert!(frame(&mut ui, 1130, 960).data() != before.data(), "a whole row's worth didn't move the feed");
 }
 

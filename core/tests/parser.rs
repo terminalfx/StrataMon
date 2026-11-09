@@ -98,6 +98,7 @@ fn reads_real_hardware_with_two_gpus_the_way_strata_sums_them() {
 
     assert_eq!(snapshot.access, TelemetryAccess::MetricsOnly);
     assert_eq!(snapshot.kv_cache.as_deref(), Some("int8"));
+    assert_eq!(snapshot.strata_version.as_deref(), Some("0.1.39"));
     assert_eq!(snapshot.gpus.len(), 2);
     assert_eq!(snapshot.gpus.iter().map(|g| g.index).collect::<Vec<_>>(), [0, 1]);
     assert_eq!(snapshot.gpu.load_percent, Some(100.0));

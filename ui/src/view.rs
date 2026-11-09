@@ -46,6 +46,8 @@ pub enum Target {
     Feed,
     /// The feed's top edge, which can be dragged to resize it.
     FeedDivider,
+    /// The feed's button that empties it.
+    ClearEvents,
     ScrollThumb,
     Field(FieldId),
     Test(usize),

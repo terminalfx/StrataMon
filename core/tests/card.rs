@@ -193,6 +193,17 @@ fn shows_what_the_model_is_and_how_it_connected() {
 }
 
 #[test]
+fn the_strata_version_shows_when_strata_reports_it() {
+    let (card, _) = online(snapshot());
+    assert_eq!(card.version, None);
+
+    let mut reported = snapshot();
+    reported.strata_version = Some("0.1.39".into());
+    let (card, _) = online(reported);
+    assert_eq!(card.version.as_deref(), Some("Strata 0.1.39"));
+}
+
+#[test]
 fn the_kv_cache_type_lands_in_the_subtitle_when_strata_reports_it() {
     let mut reported = snapshot();
     reported.kv_cache = Some("int8".into());

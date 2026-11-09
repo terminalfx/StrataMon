@@ -52,6 +52,9 @@ pub struct StrataSnapshot {
     pub model: Option<String>,
     pub context_tokens: Option<i64>,
 
+    /// Which release of Strata is running, as it reports it: `0.1.39`, or `mock` from its test server.
+    pub strata_version: Option<String>,
+
     /// How the KV cache is stored, as Strata names it: `q8_0`, `int8`, `q4_k_m`, ...
     pub kv_cache: Option<String>,
 

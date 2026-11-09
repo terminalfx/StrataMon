@@ -70,7 +70,7 @@ fn the_feed_lists_events_newest_first() {
     let feed = frame(&mut ui, 1130, 960);
     shot(&feed, "feed-dark");
     assert!(ui.locate("Feed").is_some());
-    assert!(ui.dashboard.recent_alerts[0].message.contains("back online"), "the newest event should be the top row");
+    assert!(ui.dashboard.recent_alerts[0].message.contains("back online"), "the newest event should be first in the list, which the feed draws at the bottom");
 }
 
 #[test]

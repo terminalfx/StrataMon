@@ -56,6 +56,7 @@ pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>) -> StrataSnapsh
         model: text(engine, "model").or(text(model, "id")),
         context_tokens: whole(engine, "max_context").or(whole(model, "context")),
         kv_cache: text(engine, "kv"),
+        strata_version: text(engine, "version").or(text(engine, "engine")),
         activity,
         // Kept apart rather than one standing in for the other: an id from each source would
         // never match, and a poll that missed /v1/telemetry would look like a restart.

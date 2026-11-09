@@ -1,6 +1,6 @@
 //! The main window: a card for each server, and the events feed along the bottom. The cards follow
 //! Strata's own Monitor, with the same tiles in the same order. The feed follows the previous
-//! version's: newest first, scrollable, and its top edge can be dragged to resize it.
+//! version's, but newest at the bottom like a log: scrollable, and its top edge can be dragged to resize it.
 
 use crate::Scroll;
 use crate::canvas::Icon;
@@ -179,8 +179,16 @@ fn draw_card(v: &mut View, x: f32, top: f32, card: &ServerCard, index: usize) ->
         y += 17.0;
     }
 
-    if let Some(route) = &card.route {
-        v.c.text_fit(Face::Regular, left, y, INNER, route, SMALL, muted);
+    if card.route.is_some() || card.version.is_some() {
+        // The version gets up to a third of the line, and the route has whatever is left.
+        let version_width = card.version.as_deref().map_or(0.0, |version| v.c.text_width(Face::Regular, version, SMALL).min(INNER / 3.0));
+        if let Some(version) = &card.version {
+            v.c.text_fit_right(Face::Regular, right, y, version_width, version, SMALL, muted);
+        }
+        if let Some(route) = &card.route {
+            let gap = if card.version.is_some() { 12.0 } else { 0.0 };
+            v.c.text_fit(Face::Regular, left, y, INNER - version_width - gap, route, SMALL, muted);
+        }
         y += 17.0;
     }
 
@@ -334,8 +342,25 @@ fn draw_request(v: &mut View, x: f32, y: f32, request: &RequestLine) -> f32 {
     y + 17.0
 }
 
+/// How much room the time takes at the start of each row.
+fn time_width(v: &View) -> f32 {
+    v.c.text_width(Face::Regular, "00:00:00", SMALL) + 12.0
+}
+
 fn message_lines(v: &View, row: &AlertRow, column: f32) -> Vec<String> {
-    v.c.wrap(Face::Regular, &row.message, BODY, column - 20.0 - ALERT_KIND_WIDTH - 70.0)
+    v.c.wrap(Face::Regular, &row.message, BODY, column - time_width(v) - 20.0 - ALERT_KIND_WIDTH)
+}
+
+/// A button small enough for the feed's title line. Returns its width.
+fn small_button(v: &mut View, right: f32, y: f32, label: &str, target: Target) -> f32 {
+    let width = v.c.text_width(Face::Regular, label, SMALL) + 16.0;
+    let x = right - width;
+    let fill = if v.hot.as_ref() == Some(&target) { v.theme.control_hover } else { v.theme.control };
+    let ink = v.theme.ink_primary;
+    v.c.fill_rounded(x, y, width, 20.0, 4.0, fill);
+    v.c.text(Face::Regular, x + 8.0, y + 2.5, label, SMALL, ink);
+    v.hit(x, y, width, 20.0, target, None);
+    width
 }
 
 fn draw_feed_panel(v: &mut View, dashboard: &Dashboard, width: f32, y: f32, height: f32, offsets: &mut Offsets) {
@@ -361,26 +386,47 @@ fn draw_feed_panel(v: &mut View, dashboard: &Dashboard, width: f32, y: f32, heig
     let count = dashboard.recent_alerts.len();
     let title = format!("Events ({count})");
     let end = v.c.text(Face::Semibold, left, top, &title, 13.0, primary);
-    v.c.text_fit(Face::Regular, end + 10.0, top + 1.0, right - end - 150.0, "· newest first · drag the top edge to resize", SMALL, muted);
 
     let rows_top = top + 22.0;
     let rows = &dashboard.recent_alerts;
+    let mut header_right = right;
     if rows.is_empty() {
         v.c.text(Face::Regular, left, rows_top, "No events since StrataMon started.", SMALL, muted);
         offsets.feed = 0;
     } else {
-        offsets.feed = offsets.feed.min(rows.len() - 1);
-        let line_height = v.c.line_height(Face::Regular, BODY);
-        let mut row_y = rows_top;
-        for row in &rows[offsets.feed..] {
-            let lines = message_lines(v, row, column);
-            let row_height = lines.len() as f32 * line_height;
+        header_right -= small_button(v, right, top - 3.0, "Clear events", Target::ClearEvents) + 12.0;
 
+        // Rows are kept newest first. The offset skips that many of the newest, and the rest are
+        // taken going back in time for as long as they fit, then drawn oldest at the top.
+        let line_height = v.c.line_height(Face::Regular, BODY);
+        let room = bottom - rows_top;
+        let fits = |used: f32, lines: usize| used + lines as f32 * line_height <= room;
+        let laid_out: Vec<(usize, Vec<String>)> = rows.iter().enumerate().map(|(i, row)| (i, message_lines(v, row, column))).collect();
+
+        offsets.feed = offsets.feed.min(rows.len() - 1);
+        let mut shown: Vec<usize> = Vec::new();
+        let mut used = 0.0;
+        for (index, lines) in &laid_out[offsets.feed..] {
             // A partly visible row is left out, so nothing is ever cut in half.
-            if row_y + row_height > bottom {
+            if !fits(used, lines.len()) {
                 break;
             }
+            used += lines.len() as f32 * line_height + 6.0;
+            shown.push(*index);
+        }
+        // Scrolled back as far as it goes, the oldest row sits at the top with the feed still full.
+        while offsets.feed > 0 && fits(used, laid_out[offsets.feed - 1].1.len()) {
+            offsets.feed -= 1;
+            used += laid_out[offsets.feed].1.len() as f32 * line_height + 6.0;
+            shown.insert(0, offsets.feed);
+        }
 
+        let time_x = left;
+        let icon_x = left + time_width(v);
+        let mut row_y = rows_top;
+        for &index in shown.iter().rev() {
+            let row = &rows[index];
+            let lines = &laid_out[index].1;
             let (icon, color) = if row.is_critical {
                 (Icon::Cross, theme::STATUS_CRITICAL)
             } else if row.is_over_limit {
@@ -391,22 +437,25 @@ fn draw_feed_panel(v: &mut View, dashboard: &Dashboard, width: f32, y: f32, heig
                 (Icon::Check, theme::STATUS_GOOD)
             };
 
-            v.c.icon(icon, left, row_y + 2.0, 14.0, color);
-            v.c.text(Face::Regular, left + 20.0, row_y, row.kind, BODY, secondary);
-            for (index, line) in lines.iter().enumerate() {
-                v.c.text(Face::Regular, left + 20.0 + ALERT_KIND_WIDTH, row_y + index as f32 * line_height, line, BODY, primary);
+            v.c.text(Face::Regular, time_x, row_y + 1.0, &row.time, SMALL, muted);
+            v.c.icon(icon, icon_x, row_y + 2.0, 14.0, color);
+            v.c.text(Face::Regular, icon_x + 20.0, row_y, row.kind, BODY, secondary);
+            for (line_index, line) in lines.iter().enumerate() {
+                v.c.text(Face::Regular, icon_x + 20.0 + ALERT_KIND_WIDTH, row_y + line_index as f32 * line_height, line, BODY, primary);
             }
-            v.c.text_right(Face::Regular, right, row_y + 1.0, &row.time, SMALL, muted);
-            row_y += row_height + 6.0;
+            row_y += lines.len() as f32 * line_height + 6.0;
         }
 
-        // Newest first, so the rows scrolled past at the top are the newer ones.
         if offsets.feed > 0 {
-            v.c.text_right(Face::Regular, right, top + 1.0, &format!("{} newer above", offsets.feed), SMALL, muted);
+            let note = format!("{} newer below", offsets.feed);
+            let width = v.c.text_width(Face::Regular, &note, SMALL);
+            v.c.text_right(Face::Regular, header_right, top + 1.0, &note, SMALL, muted);
+            header_right -= width + 12.0;
         }
     }
 
-    v.hit(left, top, column, (bottom - top).max(0.0), Target::Feed, None);
+    v.c.text_fit(Face::Regular, end + 10.0, top + 1.0, header_right - end - 10.0, "· newest at the bottom · drag the top edge to resize", SMALL, muted);
+    v.hit(left, rows_top, column, (bottom - rows_top).max(0.0), Target::Feed, None);
 }
 
 pub fn draw_scrollbar(v: &mut View, x: f32, top: f32, height: f32, scroll: &Scroll) {

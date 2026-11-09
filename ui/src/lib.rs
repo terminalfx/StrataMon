@@ -479,6 +479,12 @@ impl Ui {
                 self.update = UpdateStatus::Idle;
                 Vec::new()
             }
+            Target::ClearEvents => {
+                self.dashboard.clear_events();
+                self.feed_offsets.feed = 0;
+                self.feed_wheel = 0.0;
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -631,7 +637,8 @@ impl Ui {
 }
 
 /// Moves the feed by whole rows: up toward the newest for a positive count, down otherwise.
+/// The feed's offset counts the newest rows hidden below, so turning the wheel up shows older ones.
 fn step(offset: usize, rows: f32) -> usize {
     let count = rows.abs() as usize;
-    if rows > 0.0 { offset.saturating_sub(count) } else { offset.saturating_add(count) }
+    if rows > 0.0 { offset.saturating_add(count) } else { offset.saturating_sub(count) }
 }

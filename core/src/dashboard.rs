@@ -110,6 +110,11 @@ impl Dashboard {
         notifications
     }
 
+    /// Empties the events feed. Alerts still active stay active, and are logged again when they end.
+    pub fn clear_events(&mut self) {
+        self.recent_alerts.clear();
+    }
+
     fn update_summary(&mut self) {
         let online = self.servers.iter().filter(|s| s.state.status == ServerStatus::Online).count();
         let alerts = match self.active_alerts.len() {
