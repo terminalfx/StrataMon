@@ -1,6 +1,7 @@
 # StrataMon
 
-A free, open-source desktop monitor for your [Strata](https://github.com/Niko1221/Strata) servers.
+A free, open-source desktop monitor for your [Strata](https://github.com/Niko1221/Strata) servers, and
+for [Basalt](https://github.com/jesdga95/basalt) servers too. See [Basalt](#basalt).
 Strata already reports on itself, and StrataMon shows those reports for all your servers in one
 window. Nothing gets installed on the servers.
 
@@ -72,6 +73,21 @@ tailscale serve --bg --http=8081 http://127.0.0.1:8080
 Then use that PC's `100.x.y.z:8081` as its Tailscale address in StrataMon. This shares the whole
 engine with your tailnet, not only its monitoring, so set an API key if other people use your tailnet.
 `tailscale serve reset` undoes it, along with anything else you've shared this way on that PC.
+
+### Basalt
+
+[Basalt](https://github.com/jesdga95/basalt) is a fork of Strata, and StrataMon reads it the same way.
+Add it in **Settings** like any other server: StrataMon asks `/health` what answered, and its card says
+**Basalt** and its version.
+
+- Basalt only answers on its own PC until you set `"host": "0.0.0.0"` under `"server"` in
+  `basalt_config.json`, or pass `--host 0.0.0.0`. Its port is whatever `"port"` or `--port` says, so add
+  it to the address if it isn't 8080, like `192.168.1.10:8090`.
+- The key is Basalt's API key, from `--api-key` or the file given to `--api-key-file`. Basalt has no
+  read-only telemetry key.
+- Basalt has no `/v1/telemetry`, and it keeps its totals across restarts. So its card has no queue
+  limits, uptime, restart notices, disk writes or progress bar. Everything else shows, including each
+  GPU, PCIe, CPU, RAM, experts in VRAM, the requests and the recent requests.
 
 ## Which key to use
 

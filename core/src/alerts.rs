@@ -147,6 +147,7 @@ impl AlertEngine {
 
     fn evaluate_readings(&mut self, server: &ServerConfig, snapshot: &StrataSnapshot, now: Time, events: &mut Vec<AlertEvent>) {
         let name = &server.name;
+        let engine = snapshot.kind.name();
         let mut seen: HashSet<String> = [OFFLINE_KEY, ENGINE_ERROR_KEY, DRAINING_KEY, QUEUE_KEY].map(String::from).into();
 
         // An engine error is only in /metrics, and draining only in /v1/telemetry. A poll that
@@ -168,8 +169,8 @@ impl AlertEngine {
                 active: has_telemetry.then_some(snapshot.draining),
                 sustain: 0.0,
                 severity: AlertSeverity::Critical,
-                raised: format!("{name}: Strata is shutting down and refusing new requests"),
-                resolved: format!("{name}: Strata is taking requests again"),
+                raised: format!("{name}: {engine} is shutting down and refusing new requests"),
+                resolved: format!("{name}: {engine} is taking requests again"),
             },
             Condition {
                 key: QUEUE_KEY,
@@ -264,7 +265,7 @@ impl AlertEngine {
         if let Some(previous) = previous {
             if restarted {
                 // Counters start again from zero, so comparing them would mean nothing.
-                notice("restart", format!("{name}: Strata restarted"));
+                notice("restart", format!("{name}: {} restarted", snapshot.kind.name()));
             } else {
                 if let Some(rejected) = increase(previous.rejected, snapshot.rejected) {
                     notice("rejected", format!("{name}: {} turned away because the queue was full", requests(rejected)));
@@ -384,7 +385,9 @@ impl AlertEngine {
         let message = if state.status == ServerStatus::Rejected {
             format!("{} can't be read. {}", server.name, state.last_error.as_deref().unwrap_or(""))
         } else if state.last_failure == PollFailure::NotListening {
-            format!("{}: Strata isn't answering, but the PC is on", server.name)
+            // The last reading says which engine stopped. Before any, it's most likely Strata.
+            let engine = state.latest.as_ref().map(|snapshot| snapshot.kind).unwrap_or_default();
+            format!("{}: {} isn't answering, but the PC is on", server.name, engine.name())
         } else {
             format!("{} is offline", server.name)
         };

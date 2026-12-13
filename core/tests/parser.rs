@@ -13,21 +13,27 @@ const BATCH_TELEMETRY: &str = include_str!("samples/batch-telemetry.json");
 const IDLE_METRICS: &str = include_str!("samples/idle-metrics.json");
 const IDLE_TELEMETRY: &str = include_str!("samples/idle-telemetry.json");
 const TWO_GPUS: &str = include_str!("samples/two-gpus-metrics.json");
+const BASALT_IDLE: &str = include_str!("samples/basalt-idle-metrics.json");
+const BASALT_GENERATING: &str = include_str!("samples/basalt-generating-metrics.json");
 
 fn value(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
 fn full(metrics: &str, telemetry: &str) -> StrataSnapshot {
-    parse(Some(&value(metrics)), Some(&value(telemetry)))
+    parse(Some(&value(metrics)), Some(&value(telemetry)), ServerKind::Strata)
 }
 
 fn from_metrics(text: &str) -> StrataSnapshot {
-    parse(Some(&value(text)), None)
+    parse(Some(&value(text)), None, ServerKind::Strata)
+}
+
+fn from_basalt(text: &str) -> StrataSnapshot {
+    parse(Some(&value(text)), None, ServerKind::Basalt)
 }
 
 fn from_telemetry(text: &str) -> StrataSnapshot {
-    parse(None, Some(&value(text)))
+    parse(None, Some(&value(text)), ServerKind::Strata)
 }
 
 #[test]
@@ -264,7 +270,7 @@ fn the_instance_id_comes_only_from_telemetry() {
     let metrics = value(r#"{"live":{},"totals":{"since":1793914420.5}}"#);
     let telemetry = value(r#"{"instance":{"id":"abc"}}"#);
 
-    let snapshot = parse(Some(&metrics), Some(&telemetry));
+    let snapshot = parse(Some(&metrics), Some(&telemetry), ServerKind::Strata);
     assert_eq!(snapshot.instance_id.as_deref(), Some("abc"));
     assert_eq!(snapshot.metrics_since, Some(1793914420.5));
 }
@@ -274,7 +280,7 @@ fn prefers_the_card_names_telemetry_reports_when_metrics_lists_none() {
     let metrics = value(r#"{"live":{},"hardware":{"gpus":[{"index":0,"util":5},{"index":1,"util":7}]}}"#);
     let telemetry = value(r#"{"devices":[{"index":0,"name":"Card A"},{"index":1,"name":"Card B"}]}"#);
 
-    let snapshot = parse(Some(&metrics), Some(&telemetry));
+    let snapshot = parse(Some(&metrics), Some(&telemetry), ServerKind::Strata);
     assert_eq!(snapshot.gpus[0].name.as_deref(), Some("Card A"));
     assert_eq!(snapshot.gpus[1].name.as_deref(), Some("Card B"));
 }
@@ -416,4 +422,112 @@ fn writes_times_of_day_in_the_local_zone() {
     format::set_utc_offset(-3600);
     assert_eq!(format::clock(0.0), "23:00:00");
     format::set_utc_offset(0);
+}
+
+// Basalt is a fork of Strata. Its /metrics has the same sections with a few fields renamed or
+// moved, and it has no /v1/telemetry. basalt-idle-metrics.json is a capture from Basalt 0.7.0.
+
+#[test]
+fn reads_an_idle_basalt_server() {
+    let snapshot = from_basalt(BASALT_IDLE);
+
+    assert_eq!(snapshot.kind, ServerKind::Basalt);
+    assert_eq!(snapshot.access, TelemetryAccess::MetricsOnly);
+    assert_eq!(snapshot.model.as_deref(), Some("Qwen4-35B-A3B"));
+    assert_eq!(snapshot.context_tokens, Some(131072));
+    assert_eq!(snapshot.kv_cache.as_deref(), Some("int8"));
+    assert_eq!(snapshot.strata_version.as_deref(), Some("0.7.0"));
+    assert_eq!(snapshot.activity, StrataActivity::Idle);
+
+    // Named in hardware_static.gpus, not hardware_static.gpu_name.
+    assert_eq!(snapshot.gpus.len(), 1);
+    assert_eq!(snapshot.gpu.name.as_deref(), Some("NVIDIA GeForce RTX 5070 Laptop GPU"));
+    assert_eq!(snapshot.gpu.memory_total_bytes, Some(8546942976));
+    assert_eq!(snapshot.gpu.temperature_c, Some(46.0));
+    assert_eq!(snapshot.gpu.power_limit_watts, Some(115.0));
+
+    // PCIe per card rather than in the gpu_pcie_* aggregates.
+    assert_eq!(snapshot.pcie_generation, Some(5));
+    assert_eq!(snapshot.pcie_width, Some(8));
+    assert_eq!(snapshot.pcie_to_gpu_megabytes_per_second, Some(0.849609375));
+
+    assert_eq!(snapshot.cpu_percent, Some(5.3));
+    assert_eq!(snapshot.cpu_cores, Some(24));
+    assert_eq!(snapshot.ram_total_bytes, Some(33693368320));
+    assert!(snapshot.disk_read_megabytes_per_second.is_some());
+    assert_eq!(snapshot.disk_write_megabytes_per_second, None);
+    assert_eq!(snapshot.experts_cached, Some(1695));
+
+    // live.slots is an object in Basalt.
+    assert_eq!(snapshot.slots, Some(4));
+    assert_eq!(snapshot.running, Some(0));
+    assert_eq!(snapshot.waiting, Some(0));
+
+    // Output tokens are totals.written, which also gives the run's average speed.
+    assert_eq!(snapshot.total_requests, Some(664));
+    assert_eq!(snapshot.total_output_tokens, Some(1220073));
+    assert_eq!(snapshot.speed, Some(65.2));
+    assert_eq!(snapshot.speed_basis, SpeedBasis::RunAverage);
+
+    // Basalt keeps totals across restarts, so "since" isn't when this run started.
+    assert_eq!(snapshot.metrics_since, None);
+    assert_eq!(snapshot.uptime_seconds, None);
+
+    assert_eq!(snapshot.recent.len(), 2);
+    assert_eq!(snapshot.recent[0].outcome, RequestOutcome::Done);
+    assert_eq!(snapshot.recent[0].tokens_per_second, Some(54.9));
+    assert_eq!(snapshot.recent[1].outcome, RequestOutcome::Stopped);
+    assert_eq!(snapshot.recent[1].reused_tokens, Some(512));
+    assert_eq!(snapshot.context_used, Some(571 + 94));
+}
+
+#[test]
+fn reads_a_basalt_server_while_it_answers() {
+    let snapshot = from_basalt(BASALT_GENERATING);
+
+    assert_eq!(snapshot.activity, StrataActivity::Generating);
+    assert_eq!(snapshot.speed, Some(47.3));
+    assert_eq!(snapshot.speed_basis, SpeedBasis::Now);
+    assert_eq!(snapshot.live_speed, Some(47.3));
+    assert_eq!(snapshot.running, Some(1));
+    assert_eq!(snapshot.context_used, Some(571 + 44));
+    assert_eq!(snapshot.gpu.load_percent, Some(96.0));
+    // Basalt's live section has no token cap, so there's no progress to show.
+    assert_eq!(snapshot.progress_percent(), None);
+}
+
+#[test]
+fn reads_basalts_other_states() {
+    for (state, activity) in [
+        ("asleep", StrataActivity::Unloaded),
+        ("unloaded", StrataActivity::Unloaded),
+        ("loading", StrataActivity::Loading),
+        ("starting", StrataActivity::Loading),
+    ] {
+        let snapshot = from_basalt(&format!(r#"{{"live":{{"state":"{state}"}}}}"#));
+        assert_eq!(snapshot.activity, activity, "{state}");
+    }
+}
+
+#[test]
+fn a_strata_report_keeps_its_start_time_as_the_run() {
+    // The same report read as Basalt drops it, since Basalt's outlives restarts.
+    let report = r#"{"live":{},"totals":{"since":1793914420.5}}"#;
+    assert_eq!(from_metrics(report).metrics_since, Some(1793914420.5));
+    assert_eq!(from_basalt(report).metrics_since, None);
+}
+
+#[test]
+fn strata_fields_win_over_basalts_where_both_appear() {
+    let snapshot = from_metrics(
+        r#"{"live":{"parallel":2,"running":1,"slots":{"total":9,"active":9}},
+            "totals":{"output_tokens":10,"written":99},
+            "hardware":{"gpu_pcie_gen":4,"gpus":[{"index":0,"pcie_gen":5}]},
+            "hardware_static":{"gpu_name":"Named","gpus":[{"index":0,"name":"Other"}]}}"#,
+    );
+    assert_eq!(snapshot.slots, Some(2));
+    assert_eq!(snapshot.running, Some(1));
+    assert_eq!(snapshot.total_output_tokens, Some(10));
+    assert_eq!(snapshot.pcie_generation, Some(4));
+    assert_eq!(snapshot.gpu.name.as_deref(), Some("Named"));
 }

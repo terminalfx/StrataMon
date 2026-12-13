@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use stratamon_core::address::normalize;
 use stratamon_core::client::*;
 use stratamon_core::config::ServerConfig;
-use stratamon_core::models::TelemetryAccess;
+use stratamon_core::models::{ServerKind, StrataActivity, TelemetryAccess};
 
 const LAN: &str = "192.168.1.10";
 const TAILSCALE: &str = "100.93.1.2";
@@ -12,6 +12,11 @@ const KEY: &str = "sk-strata-secret";
 const HEALTH_BODY: &str = r#"{"status": "ok", "max_context": 32768, "model": "qwen", "images": false, "api_key": true, "image_generation": false, "loaded": true, "service": "strata"}"#;
 const WORKING_TELEMETRY: &str = include_str!("samples/working-telemetry.json");
 const WORKING_METRICS: &str = include_str!("samples/working-metrics.json");
+
+// Basalt 0.7.0's /health and a capture of its /metrics. It has no /v1/telemetry.
+const BASALT_HEALTH: &str = r#"{"status": "ok", "max_context": 131072, "model": "Qwen4-35B-A3B", "images": true, "api_key": true, "loaded": true, "loading": false, "service": "basalt", "percent": null, "swap": null}"#;
+const BASALT_STARTING: &str = r#"{"status": "starting", "service": "basalt", "api_key": true, "startup": {"state": "checking", "total": 1, "checked": 0, "failed": []}}"#;
+const BASALT_METRICS: &str = include_str!("samples/basalt-idle-metrics.json");
 
 type Answer = Result<Reply, NetError>;
 
@@ -63,6 +68,14 @@ fn strata(path: &str) -> Answer {
         TELEMETRY_PATH => json(200, WORKING_TELEMETRY),
         METRICS_PATH => json(200, WORKING_METRICS),
         _ => empty(404),
+    }
+}
+
+fn basalt(path: &str) -> Answer {
+    match path {
+        HEALTH_PATH => json(200, BASALT_HEALTH),
+        METRICS_PATH => json(200, BASALT_METRICS),
+        _ => json(404, r#"{"error": {"message": "not found"}}"#),
     }
 }
 
@@ -141,6 +154,8 @@ fn a_device_that_is_not_strata_never_receives_the_key() {
         (200, r#"{"status":"ok"}"#),
         (200, r#"{"service":"something else"}"#),
         (200, r#"["service","strata"]"#),
+        (503, r#"{"service":"something else"}"#),
+        (503, "<html>busy</html>"),
     ] {
         let only_lan = ServerConfig { addresses: vec![LAN.into()], ..server() };
         let (result, client) = poll(|_, _| json(status, body), None, only_lan);
@@ -381,4 +396,53 @@ fn refuses_what_cant_be_an_address() {
     for input in ["", "   ", "ftp://strata1", "http://", "not a host", "host:notaport", "[not-ipv6]:80"] {
         assert_eq!(normalize(input), None, "{input:?}");
     }
+}
+
+#[test]
+fn reads_a_basalt_server_from_its_metrics() {
+    let (result, client) = poll(|_, path| basalt(path), None, server());
+
+    assert!(result.is_success(), "{:?}", result.detail);
+    let snapshot = result.snapshot.unwrap();
+    assert_eq!(snapshot.kind, ServerKind::Basalt);
+    assert_eq!(snapshot.access, TelemetryAccess::MetricsOnly);
+    assert_eq!(snapshot.model.as_deref(), Some("Qwen4-35B-A3B"));
+
+    // Still only GETs, and the key only after /health said what answered.
+    let sent = client.transport().to(LAN);
+    assert_eq!(split(&sent[0].url).1, HEALTH_PATH);
+    assert!(sent[0].bearer.is_none());
+    assert!(sent[1..].iter().all(|r| r.bearer.as_deref() == Some(KEY)));
+}
+
+#[test]
+fn a_strata_server_is_still_read_as_strata() {
+    let (result, _) = poll(|_, path| strata(path), None, server());
+    assert_eq!(result.snapshot.unwrap().kind, ServerKind::Strata);
+}
+
+#[test]
+fn a_starting_basalt_is_not_mistaken_for_another_device() {
+    let respond = |_: &str, path: &str| match path {
+        HEALTH_PATH => json(503, BASALT_STARTING),
+        METRICS_PATH => json(200, r#"{"live": {"state": "starting"}, "engine": {}, "history": {}, "requests": [], "slots": []}"#),
+        _ => empty(404),
+    };
+    let (result, _) = poll(respond, None, server());
+
+    assert!(result.is_success(), "{:?}", result.detail);
+    let snapshot = result.snapshot.unwrap();
+    assert_eq!(snapshot.kind, ServerKind::Basalt);
+    assert_eq!(snapshot.activity, StrataActivity::Loading);
+}
+
+#[test]
+fn a_basalt_problem_names_basalt() {
+    let (result, _) = poll(|_, path| if path == HEALTH_PATH { basalt(path) } else { empty(401) }, None, server());
+    assert_eq!(result.failure, PollFailure::KeyRejected);
+    assert_eq!(result.detail.as_deref(), Some("Basalt rejected the key."));
+
+    let (result, _) = poll(|_, path| if path == HEALTH_PATH { basalt(path) } else { empty(401) }, None, ServerConfig { key: String::new(), ..server() });
+    assert_eq!(result.failure, PollFailure::KeyMissing);
+    assert_eq!(result.detail.as_deref(), Some("This Basalt needs a key. Add its API key in Settings."));
 }

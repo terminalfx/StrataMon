@@ -454,7 +454,7 @@ impl ServerCard {
         let kv = snapshot.kv_cache.as_deref().map(|kv| format!("kv {kv}"));
         let parts: Vec<&str> = [snapshot.model.as_deref(), context.as_deref(), kv.as_deref()].into_iter().flatten().collect();
         self.subtitle = Some(parts.join(" · "));
-        self.version = snapshot.strata_version.as_deref().map(|version| format!("Strata {version}"));
+        self.version = snapshot.strata_version.as_deref().map(|version| format!("{} {version}", snapshot.kind.name()));
         self.route = Some(match snapshot.uptime_seconds {
             Some(uptime) => format!("via {address} · up {}", format::duration(uptime)),
             None => format!("via {address}"),
@@ -496,7 +496,10 @@ impl ServerCard {
             TelemetryAccess::TelemetryOnly => {
                 Some("This key is read-only, so the KV cache type, CPU, disk, PCIe and expert readings aren't available. Strata's API key shows them.")
             }
-            TelemetryAccess::MetricsOnly => Some("This Strata is older, so queue limits aren't reported."),
+            TelemetryAccess::MetricsOnly => Some(match snapshot.kind {
+                ServerKind::Strata => "This Strata is older, so queue limits aren't reported.",
+                ServerKind::Basalt => "Basalt doesn't report queue limits, uptime or restarts.",
+            }),
             TelemetryAccess::Full => None,
         };
 
@@ -596,6 +599,7 @@ fn describe_activity(snapshot: &StrataSnapshot) -> &'static str {
         StrataActivity::Generating => "Generating a reply",
         StrataActivity::Queued => "Requests are queued",
         StrataActivity::Unloaded => "Model not loaded",
+        StrataActivity::Loading => "Loading the model",
         StrataActivity::Error => "Model unavailable",
         StrataActivity::Idle => "Waiting for a request",
     }

@@ -10,7 +10,36 @@ pub enum StrataActivity {
     Generating,
     Queued,
     Unloaded,
+    /// The model is loading, or the server is still starting. Basalt reports this; Strata doesn't.
+    Loading,
     Error,
+}
+
+/// Which engine answered. Basalt is a fork of Strata that reports itself the same way, with a
+/// few fields renamed, so one parser reads both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServerKind {
+    #[default]
+    Strata,
+    Basalt,
+}
+
+impl ServerKind {
+    /// How the engine names itself in /health's `"service"`.
+    pub fn from_service(service: &str) -> Option<Self> {
+        match service {
+            "strata" => Some(Self::Strata),
+            "basalt" => Some(Self::Basalt),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Strata => "Strata",
+            Self::Basalt => "Basalt",
+        }
+    }
 }
 
 /// Where the headline speed came from. An idle model has no live rate, so it falls back.
@@ -47,12 +76,16 @@ pub enum RequestOutcome {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StrataSnapshot {
+    /// Which engine this reading came from.
+    pub kind: ServerKind,
+
     pub access: TelemetryAccess,
 
     pub model: Option<String>,
     pub context_tokens: Option<i64>,
 
-    /// Which release of Strata is running, as it reports it: `0.1.39`, or `mock` from its test server.
+    /// Which release of the engine is running, as it reports it: `0.1.39`, or `mock` from Strata's
+    /// test server. Shown after [`ServerKind::name`].
     pub strata_version: Option<String>,
 
     /// How the KV cache is stored, as Strata names it: `q8_0`, `int8`, `q4_k_m`, ...

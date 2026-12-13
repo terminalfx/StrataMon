@@ -2,7 +2,7 @@
 
 use crate::address;
 use crate::config::{AlertThresholds, AppConfig, ServerConfig};
-use crate::models::{StrataSnapshot, TelemetryAccess};
+use crate::models::{ServerKind, StrataSnapshot, TelemetryAccess};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ServerForm {
@@ -133,12 +133,15 @@ fn limit(text: &str, smallest: f64, largest: f64) -> Option<f64> {
 
 /// The result line for Test connection.
 pub fn describe_connection(snapshot: &StrataSnapshot) -> String {
-    let connected = format!("connected to {}", snapshot.model.as_deref().unwrap_or("Strata"));
+    let connected = format!("connected to {}", snapshot.model.as_deref().unwrap_or(snapshot.kind.name()));
     match snapshot.access {
         TelemetryAccess::TelemetryOnly => {
             format!("{connected}, read-only. The KV cache type, CPU, disk, PCIe and expert readings need Strata's API key.")
         }
-        TelemetryAccess::MetricsOnly => format!("{connected}. This Strata is older, so queue limits aren't reported."),
+        TelemetryAccess::MetricsOnly => match snapshot.kind {
+            ServerKind::Strata => format!("{connected}. This Strata is older, so queue limits aren't reported."),
+            ServerKind::Basalt => format!("{connected}. Basalt doesn't report queue limits, uptime or restarts."),
+        },
         TelemetryAccess::Full => format!("{connected}, with every reading."),
     }
 }

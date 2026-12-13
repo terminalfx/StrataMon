@@ -3,6 +3,10 @@
 //! so every value falls back to the other source or to `None`. The rules match
 //! strata_cli/overview.py. Everything here came over a network, so it's treated as untrusted:
 //! any field may be absent or the wrong type, and nothing here may panic.
+//!
+//! Basalt, a fork of Strata, reports the same /metrics with a few fields renamed or moved: GPU
+//! names and PCIe per card, slots as `live.slots`, output tokens as `totals.written`. Each of
+//! those is read only as a fallback for the field Strata sends, so a Strata report reads the same.
 
 use crate::models::*;
 use serde_json::Value;
@@ -13,13 +17,14 @@ const MAX_REQUESTS: usize = 50;
 
 static NOTHING: Value = Value::Null;
 
-pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>) -> StrataSnapshot {
+pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>, kind: ServerKind) -> StrataSnapshot {
     let report = metrics.unwrap_or(&NOTHING);
     let live = section(report, "live");
     let engine = section(report, "engine");
     let hardware = section(report, "hardware");
     let machine = section(report, "hardware_static");
     let totals = section(report, "totals");
+    let slot_counts = section(live, "slots");
 
     let sample = telemetry.unwrap_or(&NOTHING);
     let instance = section(sample, "instance");
@@ -44,10 +49,13 @@ pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>) -> StrataSnapsh
     let (speed, speed_basis) = read_speed(activity, answer_rate, prompt_rate, totals, &recent);
 
     let gpus = read_gpus(hardware, machine, sample);
+    let cards: Vec<&Value> = rows(hardware, "gpus", MAX_GPUS).collect();
+    let first_card = cards.first().copied().unwrap_or(&NOTHING);
     let now = number(report, "time").or(number(sample, "sampled_at"));
     let started_at = number(instance, "boot_time").or(number(totals, "since")).or(number(counts, "since"));
 
     StrataSnapshot {
+        kind,
         access: match (metrics, telemetry) {
             (Some(_), Some(_)) => TelemetryAccess::Full,
             (None, _) => TelemetryAccess::TelemetryOnly,
@@ -61,7 +69,8 @@ pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>) -> StrataSnapsh
         // Kept apart rather than one standing in for the other: an id from each source would
         // never match, and a poll that missed /v1/telemetry would look like a restart.
         instance_id: text(instance, "id"),
-        metrics_since: number(totals, "since"),
+        // Basalt keeps its totals across restarts, so its "since" is when they began, not this run.
+        metrics_since: if kind == ServerKind::Basalt { None } else { number(totals, "since") },
         draining: text(instance, "state").as_deref() == Some("draining"),
         uptime_seconds: now.zip(started_at).map(|(now, started)| now - started),
         progress_done,
@@ -70,16 +79,23 @@ pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>) -> StrataSnapsh
         speed,
         speed_basis,
         live_speed: number(hardware, "tok_s").or(answer_rate).or(Some(0.0)),
-        slots: count(work, "slots_effective").or(count(live, "parallel")).or(metrics.map(|_| 1)),
-        running: count(live, "running").or(count(work, "active")).or(metrics.map(|_| i32::from(busy))),
+        slots: count(work, "slots_effective").or(count(live, "parallel")).or(count(slot_counts, "total")).or(metrics.map(|_| 1)),
+        running: count(live, "running")
+            .or(count(work, "active"))
+            .or(count(slot_counts, "active"))
+            .or(metrics.map(|_| i32::from(busy))),
         waiting,
         rejected: whole(work, "admission_rejected"),
         queue_timeouts: whole(work, "queue_timeouts"),
         gpu: summarize(&gpus, hardware, machine),
         gpus,
-        pcie_generation: count(hardware, "gpu_pcie_gen").or(count(hardware, "gpu_pcie_gen_max")),
-        pcie_width: count(hardware, "gpu_pcie_width"),
-        pcie_to_gpu_megabytes_per_second: number(hardware, "gpu_pcie_rx_mb"),
+        pcie_generation: count(hardware, "gpu_pcie_gen")
+            .or(count(hardware, "gpu_pcie_gen_max"))
+            .or(count(first_card, "pcie_gen"))
+            .or(count(first_card, "pcie_gen_max")),
+        pcie_width: count(hardware, "gpu_pcie_width").or(count(first_card, "pcie_width")),
+        pcie_to_gpu_megabytes_per_second: number(hardware, "gpu_pcie_rx_mb")
+            .or(total(cards.iter().map(|card| number(card, "pcie_rx_mb")))),
         cpu_percent: number(hardware, "cpu_pct").or(number(hardware, "cpu")),
         cpu_cores: count(machine, "cores"),
         cpu_threads: count(machine, "threads"),
@@ -90,7 +106,7 @@ pub fn parse(metrics: Option<&Value>, telemetry: Option<&Value>) -> StrataSnapsh
         experts_cached: whole(engine, "expert_slots"),
         expert_cache_mebibytes: number(engine, "expert_cache_mib"),
         total_requests: whole(totals, "requests").or(whole(counts, "requests")),
-        total_output_tokens: whole(totals, "output_tokens").or(whole(counts, "output_tokens")),
+        total_output_tokens: whole(totals, "output_tokens").or(whole(totals, "written")).or(whole(counts, "output_tokens")),
         recent,
     }
 }
@@ -103,7 +119,9 @@ fn read_activity(live: &Value, engine: &Value, waiting: i32) -> StrataActivity {
         Some("reading") => StrataActivity::Reading,
         Some("generating") => StrataActivity::Generating,
         _ if waiting > 0 => StrataActivity::Queued,
-        Some("unloaded") => StrataActivity::Unloaded,
+        // Basalt's idle sleep gives the GPU back the same way an unload does.
+        Some("unloaded" | "asleep") => StrataActivity::Unloaded,
+        Some("loading" | "starting") => StrataActivity::Loading,
         _ => StrataActivity::Idle,
     }
 }
@@ -162,7 +180,8 @@ fn read_speed(
     }
 
     // Idle: one request is noisy, so prefer the average over everything since Strata started.
-    if let Some(average) = decode_speed(number(totals, "output_tokens"), number(totals, "decode_ms")) {
+    let output_tokens = number(totals, "output_tokens").or(number(totals, "written"));
+    if let Some(average) = decode_speed(output_tokens, number(totals, "decode_ms")) {
         return (Some(average), SpeedBasis::RunAverage);
     }
 
@@ -186,16 +205,19 @@ fn decode_speed(tokens: Option<f64>, decode_milliseconds: Option<f64>) -> Option
 
 fn read_gpus(hardware: &Value, machine: &Value, sample: &Value) -> Vec<GpuReading> {
     let devices: Vec<&Value> = rows(sample, "devices", MAX_GPUS).collect();
+    let described: Vec<&Value> = rows(machine, "gpus", MAX_GPUS).collect();
     let sole_name = text(machine, "gpu_name");
 
     let read = |row: &Value, position: usize, count_of: usize| {
         let index = count(row, "index").unwrap_or(position as i32);
         let device = devices.iter().find(|d| count(d, "index") == Some(index));
+        let description = described.iter().find(|d| count(d, "index") == Some(index));
         GpuReading {
             index,
             name: text(row, "name")
                 .or_else(|| device.and_then(|d| text(d, "name")))
-                .or_else(|| if count_of == 1 { sole_name.clone() } else { None }),
+                .or_else(|| if count_of == 1 { sole_name.clone() } else { None })
+                .or_else(|| description.and_then(|d| text(d, "name"))),
             load_percent: number(row, "util"),
             memory_used_bytes: whole(row, "mem_used"),
             memory_total_bytes: whole(row, "mem_total"),

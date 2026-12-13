@@ -428,6 +428,14 @@ fn a_stopped_strata_on_a_running_pc_says_so() {
 }
 
 #[test]
+fn a_stopped_basalt_is_named_by_its_last_reading() {
+    let mut run = Run::new();
+    run.report(StrataSnapshot { kind: ServerKind::Basalt, ..normal() }, 0);
+    let raised = single(run.go_offline(3, PollFailure::NotListening));
+    assert_eq!(raised.message, "strata-1: Basalt isn't answering, but the PC is on");
+}
+
+#[test]
 fn one_failed_poll_does_not_raise_an_offline_alert() {
     let mut run = Run::new();
     run.report(normal(), 0);

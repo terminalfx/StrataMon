@@ -204,6 +204,21 @@ fn the_strata_version_shows_when_strata_reports_it() {
 }
 
 #[test]
+fn a_basalt_server_is_labelled_basalt() {
+    let mut reported = snapshot();
+    reported.kind = ServerKind::Basalt;
+    reported.strata_version = Some("0.7.0".into());
+    reported.access = TelemetryAccess::MetricsOnly;
+    reported.activity = StrataActivity::Loading;
+    let (card, _) = online(reported);
+
+    assert_eq!(card.version.as_deref(), Some("Basalt 0.7.0"));
+    assert_eq!(card.activity, "Loading the model");
+    // Basalt isn't an older Strata: it just doesn't report these.
+    assert!(card.access_note.unwrap().starts_with("Basalt doesn't report"));
+}
+
+#[test]
 fn the_kv_cache_type_lands_in_the_subtitle_when_strata_reports_it() {
     let mut reported = snapshot();
     reported.kv_cache = Some("int8".into());
@@ -668,4 +683,7 @@ fn test_connection_says_how_much_it_can_see() {
     assert_eq!(describe_connection(&snapshot(TelemetryAccess::Full)), "connected to qwen, with every reading.");
     assert!(describe_connection(&snapshot(TelemetryAccess::TelemetryOnly)).contains("read-only"));
     assert!(describe_connection(&snapshot(TelemetryAccess::MetricsOnly)).contains("older"));
+
+    let basalt = StrataSnapshot { kind: ServerKind::Basalt, ..snapshot(TelemetryAccess::MetricsOnly) };
+    assert_eq!(describe_connection(&basalt), "connected to qwen. Basalt doesn't report queue limits, uptime or restarts.");
 }
