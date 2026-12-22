@@ -144,6 +144,7 @@ impl App {
                     });
                 });
             }
+            Command::ExportSettings(config) => self.export(&config),
             Command::OpenLink(url) => platform::open_link(&url),
             Command::CopyText(text) => {
                 if let Some(clipboard) = self.clipboard() {
@@ -181,6 +182,24 @@ impl App {
 
         self.ui.dashboard.watch(config);
         self.start_monitor();
+    }
+
+    /// Asks where to save, then writes the settings there. The dialog is modal, so this waits
+    /// for it; polls that finish meanwhile queue up and are shown once it closes.
+    fn export(&mut self, config: &AppConfig) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+
+        let result = match platform::choose_save_path(&screen.window, "Export StrataMon settings", "StrataMon settings.json") {
+            Ok(None) => return,
+            Ok(Some(path)) => match config::export(&path, config) {
+                Ok(()) => format!("Exported to {}. Remember, it holds your API keys as plain text.", path.display()),
+                Err(error) => format!("The settings couldn't be exported to {}. {error}", path.display()),
+            },
+            Err(message) => message,
+        };
+        self.ui.set_export_result(result);
     }
 
     fn key(&mut self, key: &WinitKey, physical: PhysicalKey, text: Option<&str>) {

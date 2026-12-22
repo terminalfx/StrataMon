@@ -184,6 +184,25 @@ pub fn save(path: &Path, config: &AppConfig) -> std::io::Result<()> {
     written
 }
 
+/// Writes the settings, keys included, as plain JSON to a file the user chose. Unlike `save`,
+/// nothing is sealed: the point is a copy that opens on another PC or another account. It's
+/// the same format `load` reads, so the file can be restored by putting it where the settings
+/// live, or by starting StrataMon with `--config` and its path, after which it's sealed again.
+pub fn export(path: &Path, config: &AppConfig) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(config).map_err(std::io::Error::other)?;
+
+    // Same write-then-rename as `save`, so overwriting an earlier export can't leave half a file.
+    let temp = PathBuf::from(format!("{}.tmp", path.display()));
+    let written = write_restricted(&temp, text.as_bytes())
+        .and_then(|()| restrict_to_owner(&temp))
+        .and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+
+    written
+}
+
 /// On Unix, creates the file readable only by its owner from the first byte. Without this
 /// there's a short window where the sealed keys sit world-readable before the chmod lands.
 #[cfg(unix)]

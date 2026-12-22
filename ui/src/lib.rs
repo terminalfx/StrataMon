@@ -13,7 +13,7 @@ mod view;
 
 use canvas::Canvas;
 use dashboard_view::Offsets;
-use settings_view::SettingsPage;
+use settings_view::{ExportStep, SettingsPage};
 use stratamon_core::client::PollResult;
 use stratamon_core::config::{AppConfig, ServerConfig};
 use stratamon_core::dashboard::{Dashboard, Notification};
@@ -68,6 +68,8 @@ pub enum Command {
     SaveSettings(AppConfig),
     TestConnection { form_id: String, server: ServerConfig },
     SendTestNotification,
+    /// Ask where to save, then write these settings there with their keys as plain text.
+    ExportSettings(AppConfig),
     CheckForUpdates,
     InstallUpdate { tag: String },
     OpenLink(String),
@@ -226,6 +228,14 @@ impl Ui {
                 form.test_result = Some(text);
                 self.dirty = true;
             }
+    }
+
+    /// What became of an export, shown under its button until Settings closes.
+    pub fn set_export_result(&mut self, text: String) {
+        if let Some(page) = &mut self.settings {
+            page.export = ExportStep::Finished(text);
+            self.dirty = true;
+        }
     }
 
     /// The middle of something clickable, in physical pixels, named as its target prints.
@@ -457,6 +467,19 @@ impl Ui {
                 Vec::new()
             }
             Target::SendTestNotification => vec![Command::SendTestNotification],
+            Target::ExportSettings => {
+                if let Some(page) = &mut self.settings {
+                    page.export = ExportStep::Warning;
+                }
+                Vec::new()
+            }
+            Target::CancelExport => {
+                if let Some(page) = &mut self.settings {
+                    page.export = ExportStep::Closed;
+                }
+                Vec::new()
+            }
+            Target::ConfirmExport => self.export(),
 
             // The only way anything reaches GitHub: a person pressing this button.
             Target::CheckForUpdates => {
@@ -509,6 +532,23 @@ impl Ui {
             Some(config) => {
                 self.close_settings();
                 vec![Command::SaveSettings(config)]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Exports what's on the page, unsaved changes included, once it would pass as a save.
+    /// Settings that couldn't be saved can't be exported either, and say why the same way.
+    fn export(&mut self) -> Vec<Command> {
+        let Some(page) = &mut self.settings else {
+            return Vec::new();
+        };
+
+        page.sync_form();
+        match page.form.try_build_config() {
+            Some(config) => {
+                page.export = ExportStep::Closed;
+                vec![Command::ExportSettings(config)]
             }
             None => Vec::new(),
         }

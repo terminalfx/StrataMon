@@ -47,7 +47,7 @@ fn a_server_that_stops_answering_fades_and_says_why() {
         ui.apply_poll(
             generation,
             2,
-            bad(PollFailure::NotListening, "192.168.1.209", "The PC answered, but nothing is listening on this port. Strata may be stopped, or set to this PC only."),
+            bad(PollFailure::NotListening, "192.168.1.209", "The PC answered, but nothing is listening on this port. Strata or Basalt may be stopped, or set to accept localhost connections only."),
             NOW + 200.0 + f64::from(i),
         );
     }
@@ -152,4 +152,20 @@ fn hostile_labels_do_not_panic() {
     let snapshot = stratamon_core::models::StrataSnapshot { model: Some("🙂 مرحبا 漢字 ".repeat(40)), ..busy(10.0, 10.0) };
     ui.apply_poll(generation, 0, good(snapshot, &"a".repeat(300)), NOW);
     frame(&mut ui, 1130, 960);
+}
+
+
+#[test]
+fn draws_the_export_warning() {
+    let mut ui = filled_ui(false);
+    click(&mut ui, "OpenSettings");
+    click(&mut ui, "ExportSettings");
+    frame(&mut ui, 1130, 960);
+    for _ in 0..80 {
+        ui.handle(Input::Wheel { lines: -1.0 });
+    }
+    let page = frame(&mut ui, 1130, 960);
+    shot(&page, "export-warning-light");
+    assert!(ui.locate("ConfirmExport").is_some());
+    assert!(ui.locate("CancelExport").is_some());
 }

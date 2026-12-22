@@ -142,7 +142,7 @@ impl<T: Transport> StrataClient<T> {
             Err(NetError::Refused) => failure(
                 PollFailure::NotListening,
                 address,
-                "The PC answered, but nothing is listening on this port. Strata or Basalt may be stopped, or set to this PC only.",
+                "The PC answered, but nothing is listening on this port. Strata or Basalt may be stopped, or set to accept localhost connections only.",
             ),
             Err(NetError::Other(message)) => failure(PollFailure::Unreachable, address, &message),
         }

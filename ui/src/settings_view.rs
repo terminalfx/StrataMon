@@ -1,9 +1,11 @@
 //! The Settings page: servers, alert limits, notifications and updates.
 
 use crate::Scroll;
+use crate::canvas::Icon;
 use crate::dashboard_view::draw_scrollbar;
 use crate::field::Field;
 use crate::text::Face;
+use crate::theme;
 use crate::view::{BODY, CONTROL_HEIGHT, FieldId, SMALL, Target, View};
 use stratamon_core::config::AppConfig;
 use stratamon_core::settings::{ServerForm, SettingsForm};
@@ -35,6 +37,15 @@ impl ServerFields {
     }
 }
 
+/// Where the Export settings section is: its button, the warning, or what the last export did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ExportStep {
+    #[default]
+    Closed,
+    Warning,
+    Finished(String),
+}
+
 pub struct SettingsPage {
     pub form: SettingsForm,
     pub servers: Vec<ServerFields>,
@@ -44,6 +55,7 @@ pub struct SettingsPage {
     pub queue_wait_seconds: Field,
     pub focused: Option<FieldId>,
     pub scroll: Scroll,
+    pub export: ExportStep,
 
     /// Every field in the order Tab moves through them.
     pub order: Vec<FieldId>,
@@ -61,6 +73,7 @@ impl SettingsPage {
             form,
             focused: None,
             scroll: Scroll::default(),
+            export: ExportStep::Closed,
             order: Vec::new(),
         }
     }
@@ -191,7 +204,53 @@ fn draw_content(v: &mut View, left: f32, top: f32, column: f32, page: &mut Setti
     v.hairline(left, y, column);
     y += 16.0;
 
+    y = draw_export(v, left, y, column, &page.export) + 16.0;
+    v.hairline(left, y, column);
+    y += 16.0;
+
     draw_updates(v, left, y, column, status)
+}
+
+fn draw_export(v: &mut View, left: f32, top: f32, column: f32, step: &ExportStep) -> f32 {
+    let (primary, secondary, muted) = v.ink();
+    let mut y = top;
+    v.c.text(Face::Semibold, left, y, "Export settings", 15.0, primary);
+    y += 28.0;
+
+    let note = "Saves your servers, their keys and your alert limits to a file you choose, as a backup or to move to another PC. It saves what's on this page, including changes you haven't saved yet.";
+    y += v.c.text_wrapped(Face::Regular, left, y, column, note, SMALL, muted) + 8.0;
+
+    if *step != ExportStep::Warning {
+        y += CONTROL_HEIGHT.min(v.button(left, y, "Export settings…", Target::ExportSettings, false));
+        if let ExportStep::Finished(result) = step {
+            y += 8.0 + v.c.text_wrapped(Face::Regular, left, y + 8.0, column, result, BODY, secondary);
+        }
+        return y;
+    }
+
+    // The warning sits in a box of its own, with its icon and a label, so it reads as one.
+    let padding = 14.0;
+    let text_left = left + padding + 24.0;
+    let text_width = column - padding * 2.0 - 24.0;
+    let heading = "This file will hold your API keys as plain text.";
+    let detail = "StrataMon's own settings are locked to this Windows account, but the export isn't: anyone who opens it can read every server's key and use it to reach that server. Keep it somewhere private, and delete it once you're done with it.";
+    let heading_height = v.c.wrap(Face::Semibold, heading, BODY, text_width).len() as f32 * v.c.line_height(Face::Semibold, BODY);
+    let detail_height = v.c.wrap(Face::Regular, detail, BODY, text_width).len() as f32 * v.c.line_height(Face::Regular, BODY);
+    let height = padding * 2.0 + heading_height + 6.0 + detail_height + 12.0 + CONTROL_HEIGHT;
+
+    let (surface, hairline) = (v.theme.surface, v.theme.hairline);
+    v.c.fill_rounded(left, y, column, height, 8.0, surface);
+    v.c.stroke_rounded(left, y, column, height, 8.0, 1.0, hairline);
+    v.c.fill_rect(left, y + 8.0, 3.0, height - 16.0, theme::STATUS_WARNING);
+    v.c.icon(Icon::Warning, left + padding, y + padding + 2.0, 16.0, theme::STATUS_WARNING);
+
+    let mut inner = y + padding;
+    inner += v.c.text_wrapped(Face::Semibold, text_left, inner, text_width, heading, BODY, primary) + 6.0;
+    inner += v.c.text_wrapped(Face::Regular, text_left, inner, text_width, detail, BODY, secondary) + 12.0;
+    let choose = v.button(text_left, inner, "Choose where to save…", Target::ConfirmExport, true);
+    v.button(text_left + choose + 8.0, inner, "Cancel", Target::CancelExport, false);
+
+    y + height
 }
 
 fn draw_server(v: &mut View, left: f32, top: f32, column: f32, page: &mut SettingsPage, index: usize) -> f32 {
@@ -218,7 +277,7 @@ fn draw_server(v: &mut View, left: f32, top: f32, column: f32, page: &mut Settin
         ("Name", FieldId::Name(index), ""),
         ("LAN address", FieldId::Lan(index), "192.168.1.10 or 192.168.1.10:8095"),
         ("Tailscale address", FieldId::Tailscale(index), "100.x.y.z (optional)"),
-        ("Strata key", FieldId::Key(index), "API key or telemetry key, if it has one"),
+        ("API/Strata Key", FieldId::Key(index), "API key or telemetry key, if it has one"),
     ] {
         v.c.text(Face::Regular, inner_left, y + 6.0, label, BODY, secondary);
         if let Some(field) = page.field_mut(id) {

@@ -675,3 +675,80 @@ fn opening_settings_during_an_install_keeps_it_installing() {
     scrolled_to_updates(&mut ui);
     assert!(ui.locate("CheckForUpdates").is_none(), "a second check or install could start");
 }
+
+fn to_the_bottom(ui: &mut Ui) {
+    frame(ui, 1130, 960);
+    for _ in 0..80 {
+        ui.handle(Input::Wheel { lines: -1.0 });
+    }
+    frame(ui, 1130, 960);
+}
+
+fn exported(commands: Vec<Command>) -> AppConfig {
+    match commands.into_iter().next() {
+        Some(Command::ExportSettings(config)) => config,
+        other => panic!("expected an export, got {other:?}"),
+    }
+}
+
+#[test]
+fn export_warns_about_the_keys_before_asking_where_to_save() {
+    let mut ui = settings();
+    assert!(click(&mut ui, "ExportSettings").is_empty(), "the first press only shows the warning");
+    to_the_bottom(&mut ui);
+    assert!(ui.locate("ConfirmExport").is_some());
+    assert!(ui.locate("ExportSettings").is_none(), "the warning takes the button's place");
+
+    let config = exported(click(&mut ui, "ConfirmExport"));
+    assert_eq!(config.servers.len(), 3);
+    assert!(ui.is_settings_open(), "exporting isn't saving, so Settings stays open");
+}
+
+#[test]
+fn cancelling_the_warning_exports_nothing() {
+    let mut ui = settings();
+    click(&mut ui, "ExportSettings");
+    assert!(click(&mut ui, "CancelExport").is_empty());
+    to_the_bottom(&mut ui);
+    assert!(ui.locate("ConfirmExport").is_none());
+    assert!(ui.locate("ExportSettings").is_some());
+}
+
+#[test]
+fn an_export_holds_unsaved_changes_and_the_keys() {
+    let mut ui = settings();
+    focus(&mut ui, "Field(Key(0))");
+    typed(&mut ui, "sk-basalt-secret");
+    focus(&mut ui, "Field(Lan(1))");
+    key(&mut ui, Key::Control('a'));
+    typed(&mut ui, "192.168.1.6:8080");
+
+    click(&mut ui, "ExportSettings");
+    let config = exported(click(&mut ui, "ConfirmExport"));
+
+    assert_eq!(config.servers[0].key, "sk-basalt-secret");
+    assert_eq!(config.servers[1].addresses, ["192.168.1.6:8080"]);
+}
+
+#[test]
+fn settings_that_cant_be_saved_cant_be_exported_either() {
+    let mut ui = settings();
+    focus(&mut ui, "Field(Name(0))");
+    key(&mut ui, Key::Control('a'));
+    key(&mut ui, Key::Backspace);
+
+    click(&mut ui, "ExportSettings");
+    assert!(click(&mut ui, "ConfirmExport").is_empty());
+    to_the_bottom(&mut ui);
+    assert!(ui.locate("ConfirmExport").is_some(), "the warning stays up while the error is fixed");
+}
+
+#[test]
+fn an_export_result_is_shown_under_the_button() {
+    let mut ui = settings();
+    click(&mut ui, "ExportSettings");
+    click(&mut ui, "ConfirmExport");
+    ui.set_export_result("Exported to C:\\Backups\\StrataMon settings.json.".into());
+    to_the_bottom(&mut ui);
+    assert!(ui.locate("ExportSettings").is_some(), "another export can follow");
+}

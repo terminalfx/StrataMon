@@ -340,3 +340,53 @@ fn a_failed_copy_is_reported_and_keeps_the_old_settings() {
     assert_eq!(std::fs::read_to_string(&old).unwrap(), OLD_SETTINGS);
     assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "in the way");
 }
+
+fn with_a_key() -> AppConfig {
+    AppConfig {
+        servers: vec![ServerConfig { id: "a".into(), name: "NEDM".into(), addresses: vec!["192.168.1.5:8090".into()], key: "sk-basalt-secret".into() }],
+        alerts: AlertThresholds { gpu_temperature_c: 72.0, ..Default::default() },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_export_is_plain_json_with_the_keys_in_it() {
+    let folder = Folder::new();
+    let path = folder.0.join("StrataMon settings.json");
+    export(&path, &with_a_key()).unwrap();
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with('{'), "an export is never sealed, so it opens on another PC");
+    assert!(text.contains("sk-basalt-secret"), "and it carries the keys");
+    assert!(text.contains("192.168.1.5:8090"));
+}
+
+#[test]
+fn an_export_loads_back_as_the_same_settings() {
+    let folder = Folder::new();
+    export(&folder.config(), &with_a_key()).unwrap();
+
+    let (loaded, moved_to) = load(&folder.config());
+    assert_eq!(moved_to, None);
+    assert_eq!(loaded, with_a_key());
+}
+
+#[test]
+fn exporting_over_an_earlier_export_replaces_it_and_leaves_no_temporary_file() {
+    let folder = Folder::new();
+    let path = folder.0.join("backup.json");
+    export(&path, &AppConfig::default()).unwrap();
+    export(&path, &with_a_key()).unwrap();
+
+    assert!(std::fs::read_to_string(&path).unwrap().contains("sk-basalt-secret"));
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}
+
+#[test]
+fn an_export_into_a_folder_that_is_gone_fails_and_writes_nothing() {
+    let folder = Folder::new();
+    let path = folder.0.join("missing").join("backup.json");
+
+    assert!(export(&path, &with_a_key()).is_err());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
+}

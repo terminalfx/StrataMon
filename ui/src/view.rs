@@ -55,6 +55,10 @@ pub enum Target {
     AddServer,
     ToggleNotifications,
     SendTestNotification,
+    /// Shows the warning about keys in plain text, which comes before choosing a file.
+    ExportSettings,
+    ConfirmExport,
+    CancelExport,
     CheckForUpdates,
     InstallUpdate,
     OpenReleasePage,

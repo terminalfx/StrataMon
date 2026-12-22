@@ -58,6 +58,13 @@ one, and its key. **Test connection** checks each address separately.
 Addresses use port 8080 unless you add another, like `192.168.1.10:8095`. Prefer IP addresses,
 including Tailscale's `100.x.y.z` ones: without an API key, Strata refuses names it doesn't know.
 
+**Export settings** saves your servers, their keys and your alert limits to a JSON file you choose,
+as a backup or to move them to another PC. StrataMon's own settings file is locked to your Windows
+account, but the export isn't: **it holds every key as plain text**, so keep it private and delete it
+when you're done. To restore one, copy it to `%APPDATA%\StrataMon\config.json` while StrataMon is
+closed, or start StrataMon with `--config <path>`. Either way, StrataMon locks the file to your account
+the first time it opens it.
+
 ### The Strata desktop app
 
 The desktop app always keeps its engine on its own PC, and its **Share with other devices** port only

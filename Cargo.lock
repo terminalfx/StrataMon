@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "stratamon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "embed-resource",
@@ -1922,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "stratamon-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -1933,14 +1933,14 @@ dependencies = [
 
 [[package]]
 name = "stratamon-sign"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "minisign",
 ]
 
 [[package]]
 name = "stratamon-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "stratamon-core",
